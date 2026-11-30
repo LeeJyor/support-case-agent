@@ -26,3 +26,30 @@ def test_new_case_past_sla_is_flagged():
     t = triage(_case([{"ts": "2026-11-30T20:00", "type": "email_in", "author": "p", "body": "help"}], "New"), "Me", NOW)
     assert t.bucket == "MY_ACTION"
     assert "첫 응답 SLA 초과" in t.flags
+
+
+# ---- 실제 케이스 시스템에서 본 패턴 (자동 알림·시스템 노트) ----
+def test_system_noise_does_not_decide_whose_turn():
+    acts = [
+        {"ts": "2026-11-27T01:13", "type": "note_internal", "author": "Me", "body": "@SME 확인 부탁"},
+        {"ts": "2026-11-30T01:38", "type": "sme_reply", "author": "Kim (CPS)", "body": "@Me 답변"},
+        {"ts": "2026-11-30T04:00", "type": "system", "author": "System", "body": "[Automated] Severity"},
+    ]
+    t = triage(_case(acts), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and "답변 도착" in t.reason
+
+
+def test_auto_reminders_keep_case_in_customer_wait():
+    acts = [{"ts": "2026-11-18T00:08", "type": "email_out", "author": "Me", "body": "logs please"}] + [
+        {"ts": f"2026-11-{d}T01:23", "type": "auto_reminder", "author": "system", "body": ""} for d in (21, 24, 27)]
+    t = triage(_case(acts, "Awaiting Customer"), "Me", NOW)
+    assert t.bucket == "WAITING_CUSTOMER"
+    assert any("자동 리마인더 3회" in f for f in t.flags)
+    assert any("종료 또는 직접 연락" in f for f in t.flags)
+
+
+def test_dev_status_is_not_a_mismatch():
+    acts = [{"ts": "2026-11-29T00:00", "type": "email_out", "author": "Me", "body": "dev scheduled"}]
+    t = triage(_case(acts, "C5_DEV_SCHEDULED"), "Me", NOW)
+    assert t.bucket == "WAITING_CUSTOMER"
+    assert not any("상태 불일치" in f for f in t.flags)

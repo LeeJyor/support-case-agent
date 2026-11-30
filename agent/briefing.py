@@ -67,7 +67,8 @@ def render_text(grouped: dict[str, list[dict]]) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--owner", default=os.environ.get("CASE_OWNER", "Sora Lee"))
+    parser.add_argument("--owner", default=None, help="기본값: 내보내기 파일의 담당자, 없으면 CASE_OWNER")
     parser.add_argument("--no-llm", action="store_true", help="규칙 기반 결과만 출력")
     args = parser.parse_args()
-    print(render_text(build_briefing(args.owner, use_llm=False if args.no_llm else None)))
+    owner = args.owner or ticket_client.source_owner() or os.environ.get("CASE_OWNER", "Sora Lee")
+    print(render_text(build_briefing(owner, use_llm=False if args.no_llm else None)))

@@ -144,6 +144,31 @@ python -m agent.briefing --owner "Sora Lee"       # 또는 CLI로 바로 출력
 
 제공 도구: `list_my_cases`, `get_case_activity`, `triage_my_cases` (모두 읽기 전용)
 
+### 실제 케이스 시스템 데이터로 쓰기 (파일 모드)
+
+실제 티켓 시스템은 사내망에 있고 고객 데이터가 들어 있으므로, 서버 연동 대신 **내보내기 파일**을 읽는 방식을 지원합니다.
+데이터는 내 PC 밖으로 나가지 않습니다 (`AI_PROVIDER=none` 기준).
+
+1. 티켓 시스템에서 내 케이스를 정규화 스키마 JSON으로 내보낸다 (스키마는 `agent/ticket_client.py` 상단 참고).
+   시스템마다 API가 달라서 내보내기 스크립트는 저장소에 넣지 않고 `local/`(git 제외)에 둡니다.
+2. 파일 경로를 지정해서 실행한다.
+
+```powershell
+$env:TICKET_SOURCE = "file:$HOME\Downloads\my_cases.export.json"
+$env:AI_PROVIDER = "none"
+python -m agent.briefing                 # 담당자 이름은 파일의 owner 값을 씀
+streamlit run ui/app.py --browser.gatherUsageStats false
+```
+
+실제 시스템에서 확인한 잡음과 처리 방식:
+
+| 실제 데이터에서 본 것 | 처리 |
+| --- | --- |
+| 노트를 쓸 때마다 몇 초 뒤 알림 메일이 자동 발송됨 | 사람이 보낸 메일만 `email_out`으로 쓰고 알림 메일은 버림 |
+| 고객 무응답 시 3·6·9일 자동 리마인더 | `auto_reminder`: 차례 판단에서 빼고, 3회 끝나면 "종료 또는 직접 연락" 플래그 |
+| 시스템·Jira 연동 노트, 매일 정해진 시각의 배치 노트 | `system`: 차례 판단에서 뺌 |
+| 개발 단계 상태값(예: `C5_DEV_*`) | 'Awaiting Customer' 불일치로 보지 않음 (`DEV_STATUS_PREFIXES`) |
+
 ## 7. 검증
 
 ```bash

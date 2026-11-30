@@ -8,6 +8,7 @@ LLM은 이 규칙의 결과를 받아 요약, 다음 조치, 메일 초안을 �
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -22,6 +23,11 @@ BUCKETS = {
     "WAITING_INTERNAL": "SME·엔지니어 대기",
     "STALE": "오래 방치됨",
 }
+# 차례 판단에서 빼는 자동 기록 (시스템 노트, 고객 자동 리마인더, SLA 알림 메일)
+NOISE_TYPES = {"system", "auto_reminder", "sla_alert"}
+# 개발·엔지니어링 단계를 뜻하는 상태 값 접두어. 이 상태에서는 'Awaiting Customer' 불일치를 따지지 않는다.
+# 예: 회사 시스템의 C5_DEV_SCHEDULED, C5_DEV_EVALUATION. 환경 변수 DEV_STATUS_PREFIXES(쉼표 구분)로 바꾼다.
+DEV_STATUS_PREFIXES = tuple(p for p in os.environ.get("DEV_STATUS_PREFIXES", "C5_DEV").split(",") if p)
 # 상태 값이 실제 상황과 맞는지 확인할 때 쓰는 기대 상태
 EXPECTED_STATUS = {"WAITING_CUSTOMER": {"Awaiting Customer"}}
 
@@ -44,41 +50,58 @@ def _parse(ts: str) -> datetime:
 def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
     """케이스 하나를 분류한다. case = 티켓 API의 /cases/{id} 응답."""
     now = now or datetime.now(timezone.utc)
-    acts = sorted(case.get("activities", []), key=lambda a: a["ts"])
+    all_acts = sorted(case.get("activities", []), key=lambda a: a["ts"])
+    acts = [a for a in all_acts if a["type"] not in NOISE_TYPES]
     if not acts:
         return Triage(case["id"], "MY_ACTION", "활동 기록이 없음: 첫 응답 필요", 0.0, "-")
 
     last = acts[-1]
     days = (now - _parse(last["ts"])).total_seconds() / 86400
     flags: list[str] = []
+    after_last = [a for a in all_acts if a["ts"] > last["ts"]]
+    reminders = sum(a["type"] == "auto_reminder" for a in after_last)
+    if reminders:
+        flags.append(f"고객 자동 리마인더 {reminders}회 발송됨")
+    if any(a["type"] == "sla_alert" for a in after_last):
+        flags.append("SLA 경고 알림 발생")
 
     # 1) 방치: 누구 차례든 오래 움직임이 없으면 우선 드러낸다.
-    if days >= STALE_DAYS:
+    #    단, 고객 대기 중 시스템이 자동 리마인더를 보내고 있으면 방치가 아니라 '고객 대기'로 둔다.
+    if days >= STALE_DAYS and not (last["type"] == "email_out" and reminders):
         bucket, reason = "STALE", f"마지막 활동 후 {days:.0f}일 경과"
     # 2) 마지막 사건이 무엇인지로 '지금 누구 차례인가'를 판단한다.
     elif last["type"] == "email_in":
         if not any(a["type"] == "email_out" for a in acts):
             bucket, reason = "MY_ACTION", "새 케이스: 첫 응답 전"
-            if _parse(case["sla_due_at"]) <= now:
+            if case.get("sla_due_at") and _parse(case["sla_due_at"]) <= now:
                 flags.append("첫 응답 SLA 초과")
         else:
             bucket, reason = "MY_ACTION", "고객·파트너가 회신함: 내 차례"
     elif last["type"] == "sme_reply":
         bucket, reason = "MY_ACTION", f"{last['author']} 답변 도착: 고객에게 전달 필요"
-    elif last["type"] == "email_out" and last["author"] == me:
-        bucket, reason = "WAITING_CUSTOMER", "내가 고객에게 회신·요청함"
-        if days >= FOLLOW_UP_DAYS:
+    elif last["type"] == "email_out":
+        who = "내가" if last["author"] == me else f"{last['author']}이(가)"
+        bucket, reason = "WAITING_CUSTOMER", f"{who} 고객에게 회신·요청함"
+        if reminders >= 3:
+            flags.append(f"고객 무응답 {days:.0f}일, 자동 리마인더 끝남: 종료 또는 직접 연락 결정")
+        elif days >= FOLLOW_UP_DAYS and not reminders:
             flags.append(f"고객 무응답 {days:.0f}일: follow-up 필요")
-    elif last["type"] == "note_internal" and last["author"] == me and "@" in last["body"]:
-        bucket, reason = "WAITING_INTERNAL", "SME·엔지니어에게 질의함"
+    elif last["type"] == "note_internal" and "@" in last["body"]:
+        who = "내가" if last["author"] == me else f"{last['author']}이(가)"
+        bucket, reason = "WAITING_INTERNAL", f"{who} SME·엔지니어에게 질의함"
         if days >= INTERNAL_REMIND_DAYS:
             flags.append(f"내부 무응답 {days:.0f}일: 리마인드 필요")
+    elif last["type"] == "note_other":
+        bucket, reason = "MY_ACTION", f"{last['author']}이(가) 노트를 남김: 내용 확인 필요"
     else:
         bucket, reason = "MY_ACTION", f"마지막 활동({last['type']})을 확인하고 다음 조치 결정"
 
     # 3) 상태 값 불일치: 고객 대기인데 Assigned, 내 차례인데 Awaiting Customer 등
     expected = EXPECTED_STATUS.get(bucket)
-    if expected and case["status"] not in expected:
+    in_dev = str(case.get("status", "")).startswith(DEV_STATUS_PREFIXES) if DEV_STATUS_PREFIXES else False
+    if in_dev and bucket == "WAITING_CUSTOMER":
+        reason += " (개발 진행 단계)"
+    if expected and case["status"] not in expected and not in_dev:
         flags.append(f"상태 불일치: 현재 '{case['status']}', 'Awaiting Customer'가 맞음")
     if bucket == "MY_ACTION" and case["status"] == "Awaiting Customer":
         flags.append("상태 불일치: 고객이 회신했는데 아직 'Awaiting Customer'")

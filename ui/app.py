@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st  # noqa: E402
 
-from agent import llm  # noqa: E402
+from agent import llm, ticket_client  # noqa: E402
 from agent.briefing import build_briefing  # noqa: E402
 from agent.rules import BUCKETS  # noqa: E402
 
@@ -20,7 +20,9 @@ st.set_page_config(page_title="Support Case Briefing", layout="wide")
 st.title("지원 케이스 아침 브리핑")
 st.caption("합성(가짜) 데이터로 동작하는 데모입니다. AI는 초안만 만들고, 상태 변경과 발송은 하지 않습니다.")
 
-owner = st.sidebar.text_input("담당자", os.environ.get("CASE_OWNER", "Sora Lee"))
+default_owner = ticket_client.source_owner() or os.environ.get("CASE_OWNER", "Sora Lee")
+owner = st.sidebar.text_input("담당자", default_owner)
+st.sidebar.write(f"데이터: `{ticket_client.TICKET_SOURCE}`")
 use_llm = st.sidebar.toggle("Claude 분석 사용", value=llm.enabled(), disabled=not llm.enabled())
 st.sidebar.write(f"AI 제공자: `{llm.PROVIDER}`")
 
