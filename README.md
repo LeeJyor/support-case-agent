@@ -160,6 +160,12 @@ python -m agent.briefing                 # 담당자 이름은 파일의 owner �
 streamlit run ui/app.py --browser.gatherUsageStats false
 ```
 
+Windows에서는 명령어 없이 더블클릭으로도 쓸 수 있습니다.
+- `dashboard.bat`: 브라우저에 대시보드를 엽니다. 다운로드 폴더에 새 내보내기 파일이 생기면 5초 안에 화면이 갱신됩니다.
+- `briefing.bat`: 같은 내용을 텍스트(`briefing.txt`)로 만들어 메모장으로 엽니다.
+
+케이스마다 분류 결과와 함께 **내 마지막 조치**(시각, 종류, 내용 앞부분)를 보여 줍니다.
+
 실제 시스템에서 확인한 잡음과 처리 방식:
 
 | 실제 데이터에서 본 것 | 처리 |

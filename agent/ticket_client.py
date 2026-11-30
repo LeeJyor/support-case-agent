@@ -33,10 +33,18 @@ TICKET_API_URL = os.environ.get("TICKET_API_URL", "http://localhost:8000")
 TICKET_SOURCE = os.environ.get("TICKET_SOURCE", "api")
 
 
+EXPORT_GLOB = "my_cases.export*.json"
+
+
 def _file_path() -> Path | None:
-    if TICKET_SOURCE.startswith("file:"):
-        return Path(TICKET_SOURCE[len("file:"):]).expanduser()
-    return None
+    """file:<파일> 이면 그 파일, file:<폴더> 이면 폴더에서 가장 최근 내보내기 파일."""
+    if not TICKET_SOURCE.startswith("file:"):
+        return None
+    p = Path(TICKET_SOURCE[len("file:"):]).expanduser()
+    if p.is_dir():
+        files = sorted(p.glob(EXPORT_GLOB), key=lambda f: f.stat().st_mtime, reverse=True)
+        return files[0] if files else p / "my_cases.export.json"
+    return p
 
 
 @lru_cache(maxsize=4)
@@ -52,6 +60,17 @@ def _file_data() -> dict:
     if not p.exists():
         raise FileNotFoundError(f"내보내기 파일이 없습니다: {p}")
     return _load_file(str(p), p.stat().st_mtime)
+
+
+def source_info() -> dict:
+    """화면 표시용: 데이터 출처, 파일 경로, 파일 수정 시각(epoch), 내보낸 시각."""
+    p = _file_path()
+    if not p:
+        return {"mode": "api", "url": TICKET_API_URL}
+    if not p.exists():
+        return {"mode": "file", "path": str(p), "mtime": None, "exported_at": None}
+    return {"mode": "file", "path": str(p), "mtime": p.stat().st_mtime,
+            "exported_at": _file_data().get("exported_at")}
 
 
 def source_owner() -> str | None:

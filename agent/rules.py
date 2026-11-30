@@ -40,11 +40,30 @@ class Triage:
     days_since_last: float
     last_actor: str
     flags: list[str] = field(default_factory=list)
+    my_last_at: str = ""          # 내가 마지막으로 한 조치 시각 (ISO)
+    my_last_action: str = ""      # 그 조치의 종류 (예: 파트너에게 회신)
+    my_last_summary: str = ""     # 그 조치 내용 앞부분
 
 
 def _parse(ts: str) -> datetime:
     dt = datetime.fromisoformat(ts)
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+MY_ACTION_LABELS = {"email_out": "파트너에게 회신", "note_internal": "내부 메모"}
+
+
+def _my_last(acts: list[dict], me: str) -> tuple[str, str, str]:
+    """내가 남긴 마지막 활동: (시각, 종류, 내용 요약)."""
+    mine = [a for a in acts if a["author"] == me]
+    if not mine:
+        return "", "", ""
+    a = mine[-1]
+    label = MY_ACTION_LABELS.get(a["type"], a["type"])
+    if a["type"] == "note_internal" and "@" in a["body"]:
+        label = "SME·엔지니어에게 질의"
+    body = " ".join(a["body"].split())
+    return a["ts"], label, body[:160] + ("…" if len(body) > 160 else "")
 
 
 def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
@@ -106,4 +125,4 @@ def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
     if bucket == "MY_ACTION" and case["status"] == "Awaiting Customer":
         flags.append("상태 불일치: 고객이 회신했는데 아직 'Awaiting Customer'")
 
-    return Triage(case["id"], bucket, reason, round(days, 1), last["author"], flags)
+    return Triage(case["id"], bucket, reason, round(days, 1), last["author"], flags, *_my_last(acts, me))

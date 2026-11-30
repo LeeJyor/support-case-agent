@@ -55,6 +55,8 @@ def render_text(grouped: dict[str, list[dict]]) -> str:
         for i in items:
             c, t, ai = i["case"], i["triage"], i["ai"]
             lines.append(f"- {c['id']} [{c['priority']}] {c['subject']} | 상태 {c['status']} | {t['reason']}")
+            if t["my_last_at"]:
+                lines.append(f"    내 마지막 조치: {t['my_last_at'][:16].replace('T', ' ')} UTC · {t['my_last_action']} · {t['my_last_summary'][:80]}")
             for f in t["flags"]:
                 lines.append(f"    ! {f}")
             if ai:
