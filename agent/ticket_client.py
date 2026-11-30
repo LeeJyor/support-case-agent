@@ -21,6 +21,7 @@ activities.type: email_in | email_out | note_internal | sme_reply | note_other
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 from functools import lru_cache
@@ -40,7 +41,10 @@ def _file_path() -> Path | None:
 
 @lru_cache(maxsize=4)
 def _load_file(path: str, mtime: float) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    for c in data.get("cases", []):
+        c["subject"] = html.unescape(c.get("subject") or "")  # 원본 제목의 &gt; 같은 HTML 엔티티 정리
+    return data
 
 
 def _file_data() -> dict:
