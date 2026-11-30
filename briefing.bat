@@ -8,15 +8,18 @@ setlocal
 cd /d "%~dp0"
 set PYTHONIOENCODING=utf-8
 set PYTHONUTF8=1
+rem 가상환경은 OneDrive 동기화를 피하려고 프로젝트 폴더 밖(%LOCALAPPDATA%)에 만든다
+set "VENV=%LOCALAPPDATA%\support-case-agent\venv"
+set "PY=%VENV%\Scripts\python.exe"
 
-if not exist ".venv\Scripts\python.exe" (
+if not exist "%PY%" (
   echo [1/3] 처음 실행: 파이썬 환경을 만듭니다...
-  py -V:3.13 -c "1" >nul 2>&1 && (py -V:3.13 -m venv .venv) || (py -m venv .venv)
-  if not exist ".venv\Scripts\python.exe" (
+  py -V:3.13 -c "1" >nul 2>&1 && (py -V:3.13 -m venv "%VENV%") || (py -m venv "%VENV%")
+  if not exist "%PY%" (
     echo 파이썬을 찾지 못했습니다. 'py install 3.13' 을 실행한 뒤 다시 시도하세요.
     pause & exit /b 1
   )
-  ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt || (echo 패키지 설치 실패 & pause & exit /b 1)
+  "%PY%" -m pip install -q -r requirements.txt || (echo 패키지 설치 실패 & pause & exit /b 1)
 )
 
 echo [2/3] 내보내기 파일을 찾습니다...
@@ -32,6 +35,6 @@ echo     %EXPORT%
 echo [3/3] 브리핑을 만듭니다...
 set "TICKET_SOURCE=file:%EXPORT%"
 if not defined AI_PROVIDER set AI_PROVIDER=none
-".venv\Scripts\python.exe" -m agent.briefing > briefing.txt 2>&1
+"%PY%" -m agent.briefing > briefing.txt 2>&1
 start "" notepad briefing.txt
 endlocal
