@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import html
 import os
 import sys
 from datetime import datetime, timezone
@@ -85,35 +86,77 @@ if info["mode"] == "file":
 grouped = _briefing(owner, use_llm, (info.get("path"), info.get("mtime")))
 
 # ---- 본문 ----
+BUCKET_COLORS = {"MY_ACTION": "#d9480f", "WAITING_CUSTOMER": "#1c7ed6",
+                 "WAITING_INTERNAL": "#7048e8", "STALE": "#868e96"}
+PRIORITY_COLORS = {"P1": "#c92a2a", "P2": "#e8590c", "P3": "#495057", "P4": "#868e96"}
+TYPE_LABELS = {"email_in": "파트너 회신", "email_out": "파트너에게 회신", "note_internal": "내부 메모",
+               "sme_reply": "SME 답변", "note_other": "기타 노트", "system": "시스템",
+               "auto_reminder": "자동 리마인더", "sla_alert": "SLA 알림"}
+
+st.html("""<style>
+.block-container {padding-top: 2rem; max-width: 1200px;}
+.sca-head {display:flex; align-items:baseline; gap:12px; margin:28px 0 8px;}
+.sca-head h3 {margin:0; font-size:1.15rem;}
+.sca-count {font:600 0.8rem ui-monospace,monospace; color:#fff; border-radius:10px; padding:1px 9px;}
+.sca-card {border:1px solid #e9ecef; border-left:4px solid var(--c); border-radius:6px;
+           padding:12px 16px; margin:8px 0 2px; background:#fff;}
+.sca-top {display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+.sca-id {font:600 0.9rem ui-monospace,monospace;}
+.sca-id a {color:inherit; text-decoration:none; border-bottom:1px dotted #adb5bd;}
+.sca-pill {font:600 0.72rem ui-monospace,monospace; border-radius:4px; padding:1px 6px; color:#fff;}
+.sca-status {font:0.72rem ui-monospace,monospace; color:#495057; background:#f1f3f5; border-radius:4px; padding:1px 6px;}
+.sca-subj {font-size:0.92rem; color:#212529; flex:1 1 100%; margin-top:2px;}
+.sca-grid {display:grid; grid-template-columns: 1fr 1.4fr; gap:16px; margin-top:10px; font-size:0.86rem;}
+.sca-k {font:600 0.7rem ui-monospace,monospace; color:#868e96; letter-spacing:.04em; text-transform:uppercase;}
+.sca-reason {color:var(--c); font-weight:600;}
+.sca-quote {color:#495057; border-left:2px solid #dee2e6; padding-left:8px; margin-top:4px;
+            display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+.sca-flags {margin-top:10px; display:flex; gap:6px; flex-wrap:wrap;}
+.sca-flag {font-size:0.78rem; background:#fff4e6; color:#d9480f; border:1px solid #ffd8a8; border-radius:12px; padding:1px 9px;}
+.sca-metric {border:1px solid #e9ecef; border-top:3px solid var(--c); border-radius:6px; padding:10px 14px;}
+.sca-metric b {display:block; font:700 1.8rem ui-monospace,monospace; color:var(--c);}
+.sca-metric span {font-size:0.82rem; color:#495057;}
+</style>""")
+
 st.title("지원 케이스 대시보드")
 exported = info.get("exported_at")
 st.caption(f"데이터 기준 {_local(exported)} ({_ago(exported)})" if exported else "티켓 API 실시간 조회")
 
 cols = st.columns(len(BUCKETS))
 for col, (bucket, label) in zip(cols, BUCKETS.items()):
-    col.metric(label, len(grouped[bucket]))
+    col.html(f'<div class="sca-metric" style="--c:{BUCKET_COLORS[bucket]}"><b>{len(grouped[bucket])}</b>'
+             f'<span>{label}</span></div>')
 
+E = html.escape
 for bucket, label in BUCKETS.items():
     items = grouped[bucket]
     if not items:
         continue
-    st.subheader(f"{label} ({len(items)})")
-    for item in items:
-        c, t = item["case"], item["triage"]
-        with st.container(border=True):
-            link = f" · [열기]({c['url']})" if c.get("url") else ""
-            st.markdown(f"**{c['id']}** · {c['priority']} · {c['subject']}{link}")
-            left, right = st.columns([2, 3])
-            left.markdown(f"**판단** {t['reason']}  \n**상태** `{c['status']}`")
-            if t["my_last_at"]:
-                right.markdown(f"**내 마지막 조치** {_local(t['my_last_at'])} ({_ago(t['my_last_at'])}) · {t['my_last_action']}")
-                right.caption(t["my_last_summary"] or "(내용 없음)")
-            else:
-                right.markdown("**내 마지막 조치** 아직 없음")
-            for f in t["flags"]:
-                st.warning(f, icon="⚠️")
+    color = BUCKET_COLORS[bucket]
+    st.html(f'<div class="sca-head"><h3>{E(label)}</h3>'
+            f'<span class="sca-count" style="background:{color}">{len(items)}</span></div>')
     for item in items:
         c, t, ai = item["case"], item["triage"], item["ai"]
+        cid = f'<a href="{E(c["url"])}" target="_blank">{E(c["id"])}</a>' if c.get("url") else E(c["id"])
+        pc = PRIORITY_COLORS.get(c["priority"], "#495057")
+        if t["my_last_at"]:
+            last = (f'{_local(t["my_last_at"])} · {_ago(t["my_last_at"])} · {E(t["my_last_action"])}'
+                    f'<div class="sca-quote">{E(t["my_last_summary"]) or "(내용 없음)"}</div>')
+        else:
+            last = "아직 없음"
+        flags = "".join(f'<span class="sca-flag">{E(f)}</span>' for f in t["flags"])
+        st.html(f"""<div class="sca-card" style="--c:{color}">
+  <div class="sca-top"><span class="sca-id">{cid}</span>
+    <span class="sca-pill" style="background:{pc}">{E(c['priority'])}</span>
+    <span class="sca-status">{E(str(c['status']))}</span>
+    <div class="sca-subj">{E(c['subject'])}</div></div>
+  <div class="sca-grid">
+    <div><div class="sca-k">지금 상황</div><div class="sca-reason">{E(t['reason'])}</div>
+         <div style="color:#868e96;font-size:.8rem">마지막 활동 {'오늘' if t['days_since_last'] < 1 else f"{t['days_since_last']:.0f}일 전"}</div></div>
+    <div><div class="sca-k">내 마지막 조치</div>{last}</div>
+  </div>
+  {f'<div class="sca-flags">{flags}</div>' if flags else ''}
+</div>""")
         with st.expander(f"{c['id']} 활동 기록" + (" · AI 분석" if ai else "")):
             if ai:
                 st.write(f"**요약** {ai['summary']}")
@@ -125,5 +168,7 @@ for bucket, label in BUCKETS.items():
                     st.info(f"AI 의견: {ai['rule_disagreement']}")
             elif item["ai_error"]:
                 st.error(f"AI 분석 실패: {item['ai_error']}")
-            st.write("**활동 기록**")
-            st.dataframe(c["activities"], hide_index=True, use_container_width=True)
+            rows = [{"시각": _local(a["ts"]), "종류": TYPE_LABELS.get(a["type"], a["type"]),
+                     "작성자": a["author"], "내용": " ".join(a["body"].split())[:200]}
+                    for a in reversed(c["activities"])]
+            st.dataframe(rows, hide_index=True, use_container_width=True)

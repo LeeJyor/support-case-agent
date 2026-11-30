@@ -27,6 +27,7 @@ set "TICKET_SOURCE=file:%USERPROFILE%\Downloads"
 if not defined AI_PROVIDER set AI_PROVIDER=none
 set STREAMLIT_SERVER_HEADLESS=true
 set STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+set STREAMLIT_CLIENT_TOOLBAR_MODE=minimal
 start "" cmd /c "timeout /t 5 >nul & start http://localhost:8501"
 "%PY%" -m streamlit run ui\app.py --server.address 127.0.0.1 --server.port 8501
 endlocal
