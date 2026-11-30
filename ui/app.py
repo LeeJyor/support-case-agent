@@ -58,7 +58,7 @@ if info["mode"] == "file" and info["mtime"] is None:
                "케이스 시스템 화면에서 '내 케이스 내보내기' 즐겨찾기를 누르면 자동으로 표시됩니다.")
     default_owner = os.environ.get("CASE_OWNER", "")
 else:
-    default_owner = ticket_client.source_owner() or os.environ.get("CASE_OWNER", "Sora Lee")
+    default_owner = ticket_client.source_owner() or os.environ.get("CASE_OWNER", "")
 
 owner = st.sidebar.text_input("담당자", default_owner)
 use_llm = st.sidebar.toggle("Claude 분석 사용", value=llm.enabled(), disabled=not llm.enabled())
@@ -137,7 +137,7 @@ if _new:
     if st.session_state.get("toasted") != key:
         st.toast(f"새 케이스 {len(_new)}건", icon="🔔")
         st.session_state["toasted"] = key
-    st.html(f'<div class="sca-head"><h3>새 케이스</h3>'
+    st.html(f'<div class="sca-head"><h3>새 케이스 <small style="font-weight:400;color:#868e96">· {E(info.get("team_view") or "팀 리스트")}</small></h3>'
             f'<span class="sca-count" style="background:#e03131">{len(_new)}</span></div>')
     for c in _new:
         cid = f'<a href="{E(c["url"])}" target="_blank">{E(c["id"])}</a>' if c.get("url") else E(c["id"])
@@ -201,7 +201,7 @@ for bucket, label in BUCKETS.items():
 
 team = ticket_client.team_cases()
 if team:
-    with st.expander(f"팀 리스트 전체 ({len(team)}건)"):
+    with st.expander(f"팀 리스트 '{info.get('team_view') or '팀 리스트'}' 전체 ({len(team)}건)"):
         who = sorted({c.get("assignee", "") for c in team})
         pick = st.multiselect("담당자", who, default=who)
         rows = [{"케이스": c["id"], "우선순위": c.get("priority"), "담당자": c.get("assignee"),

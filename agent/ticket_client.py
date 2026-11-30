@@ -70,7 +70,7 @@ def source_info() -> dict:
     if not p.exists():
         return {"mode": "file", "path": str(p), "mtime": None, "exported_at": None}
     return {"mode": "file", "path": str(p), "mtime": p.stat().st_mtime,
-            "exported_at": _file_data().get("exported_at")}
+            "exported_at": _file_data().get("exported_at"), "team_view": _file_data().get("team_view")}
 
 
 def team_cases() -> list[dict]:
