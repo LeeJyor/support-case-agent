@@ -6,3 +6,4 @@ data/cases.db
 .pytest_cache/
 local/
 *.export.json
+briefing.txt
