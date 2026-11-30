@@ -73,6 +73,16 @@ def source_info() -> dict:
             "exported_at": _file_data().get("exported_at")}
 
 
+def team_cases() -> list[dict]:
+    """파일 모드에서 팀 리스트 전체 목록(새 케이스 알림용). 없으면 빈 목록."""
+    if not _file_path() or not _file_path().exists():
+        return []
+    out = []
+    for c in _file_data().get("team_cases", []):
+        out.append({**c, "subject": html.unescape(c.get("subject") or "")})
+    return out
+
+
 def source_owner() -> str | None:
     """파일 모드일 때 내보내기 파일에 기록된 담당자 이름."""
     return _file_data().get("owner") if _file_path() else None

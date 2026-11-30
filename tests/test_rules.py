@@ -53,3 +53,18 @@ def test_dev_status_is_not_a_mismatch():
     t = triage(_case(acts, "C5_DEV_SCHEDULED"), "Me", NOW)
     assert t.bucket == "WAITING_CUSTOMER"
     assert not any("상태 불일치" in f for f in t.flags)
+
+
+# ---- 새 케이스 알림 ----
+def test_new_cases_first_run_then_ack(tmp_path):
+    from agent.new_cases import find_new, mark_seen
+    seen = tmp_path / "seen.txt"
+    team = [{"id": "OLD", "created_at": "2026-11-01T00:00:00Z"},
+            {"id": "NEW", "created_at": "2026-11-30T20:00:00Z"}]
+    first = find_new(team, seen, NOW)
+    assert [c["id"] for c in first] == ["NEW"]          # 첫 실행: 최근 24시간 것만
+    assert find_new(team, seen, NOW)[0]["id"] == "NEW"  # 확인 전에는 계속 보임
+    mark_seen(["NEW"], seen)
+    assert find_new(team, seen, NOW) == []
+    team.append({"id": "NEWER", "created_at": "2026-11-30T23:00:00Z"})
+    assert [c["id"] for c in find_new(team, seen, NOW)] == ["NEWER"]

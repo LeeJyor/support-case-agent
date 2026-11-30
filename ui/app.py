@@ -15,13 +15,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st  # noqa: E402
 
-from agent import llm, ticket_client  # noqa: E402
+from agent import llm, new_cases, ticket_client  # noqa: E402
 from agent.briefing import build_briefing  # noqa: E402
 from agent.rules import BUCKETS  # noqa: E402
 
 REFRESH_SECONDS = int(os.environ.get("DASHBOARD_REFRESH_SECONDS", "5"))
 
-st.set_page_config(page_title="Support Case Dashboard", layout="wide")
+_new = new_cases.find_new(ticket_client.team_cases()) if ticket_client.source_info().get("mtime") else []
+st.set_page_config(page_title=(f"({len(_new)}) 새 케이스 · " if _new else "") + "Support Case Dashboard",
+                   layout="wide")
 
 
 def _local(ts: str | None) -> str:
@@ -128,6 +130,30 @@ for col, (bucket, label) in zip(cols, BUCKETS.items()):
              f'<span>{label}</span></div>')
 
 E = html.escape
+
+# ---- 새 케이스 알림 (팀 리스트에서 아직 확인하지 않은 케이스) ----
+if _new:
+    key = ",".join(c["id"] for c in _new)
+    if st.session_state.get("toasted") != key:
+        st.toast(f"새 케이스 {len(_new)}건", icon="🔔")
+        st.session_state["toasted"] = key
+    st.html(f'<div class="sca-head"><h3>새 케이스</h3>'
+            f'<span class="sca-count" style="background:#e03131">{len(_new)}</span></div>')
+    for c in _new:
+        cid = f'<a href="{E(c["url"])}" target="_blank">{E(c["id"])}</a>' if c.get("url") else E(c["id"])
+        pc = PRIORITY_COLORS.get(c.get("priority"), "#495057")
+        st.html(f"""<div class="sca-card" style="--c:#e03131">
+  <div class="sca-top"><span class="sca-id">{cid}</span>
+    <span class="sca-pill" style="background:{pc}">{E(c.get('priority',''))}</span>
+    <span class="sca-status">{E(c.get('assignee',''))}</span>
+    <span class="sca-status">{E(c.get('account',''))}</span>
+    <div class="sca-subj">{E(c.get('subject',''))}</div></div>
+  <div style="color:#868e96;font-size:.8rem;margin-top:6px">생성 {_local(c.get('created_at'))} ({_ago(c.get('created_at'))})</div>
+</div>""")
+    if st.button(f"새 케이스 {len(_new)}건 확인함", type="primary"):
+        new_cases.mark_seen([c["id"] for c in _new])
+        st.rerun()
+
 for bucket, label in BUCKETS.items():
     items = grouped[bucket]
     if not items:
@@ -172,3 +198,16 @@ for bucket, label in BUCKETS.items():
                      "작성자": a["author"], "내용": " ".join(a["body"].split())[:200]}
                     for a in reversed(c["activities"])]
             st.dataframe(rows, hide_index=True, use_container_width=True)
+
+team = ticket_client.team_cases()
+if team:
+    with st.expander(f"팀 리스트 전체 ({len(team)}건)"):
+        who = sorted({c.get("assignee", "") for c in team})
+        pick = st.multiselect("담당자", who, default=who)
+        rows = [{"케이스": c["id"], "우선순위": c.get("priority"), "담당자": c.get("assignee"),
+                 "고객사": c.get("account"), "상태": c.get("status"), "제목": c.get("subject"),
+                 "생성": _local(c.get("created_at")), "링크": c.get("url")}
+                for c in sorted(team, key=lambda c: c.get("created_at", ""), reverse=True)
+                if c.get("assignee") in pick]
+        st.dataframe(rows, hide_index=True, use_container_width=True,
+                     column_config={"링크": st.column_config.LinkColumn("링크", display_text="열기")})
