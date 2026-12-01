@@ -160,7 +160,10 @@ python -m agent.briefing                 # 담당자 이름은 파일의 owner �
 streamlit run ui/app.py --browser.gatherUsageStats false
 ```
 
-Windows에서는 명령어 없이 더블클릭으로도 쓸 수 있습니다.
+Windows에서는 **설치형 프로그램**으로 쓰는 것을 권장합니다. `windows\install.bat`을 더블클릭하면
+바탕화면·시작 메뉴 바로가기와 '설치된 앱' 제거 항목이 생깁니다. 자세한 내용은 [docs/install-windows.md](docs/install-windows.md)를 보세요.
+
+설치 없이 저장소 폴더에서 바로 쓰려면 아래 파일을 더블클릭합니다.
 - `dashboard.bat`: 브라우저에 대시보드를 엽니다. 다운로드 폴더에 새 내보내기 파일이 생기면 5초 안에 화면이 갱신됩니다.
 - `briefing.bat`: 같은 내용을 텍스트(`briefing.txt`)로 만들어 메모장으로 엽니다.
 
