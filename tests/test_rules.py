@@ -68,3 +68,24 @@ def test_new_cases_first_run_then_ack(tmp_path):
     assert find_new(team, seen, NOW) == []
     team.append({"id": "NEWER", "created_at": "2026-11-30T23:00:00Z"})
     assert [c["id"] for c in find_new(team, seen, NOW)] == ["NEWER"]
+
+
+def test_my_turn_while_waiting_on_sme():
+    """파트너가 회신해 내 차례지만, 내가 SME에게 한 질의는 아직 답이 없다."""
+    from datetime import datetime, timezone
+    from agent.rules import triage
+    me = "Sora Lee (CSS)"
+    now = datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc)
+    case = {"id": "CS1", "status": "C2_ASSIGNED", "activities": [
+        {"ts": "2026-11-30T14:00:00+00:00", "type": "email_out", "author": me, "body": "reply"},
+        {"ts": "2026-11-30T23:52:00+00:00", "type": "note_internal", "author": me,
+         "body": "Hi @Yihuan Qian (CSS) @Shuang Qi (CSS)\n\nI tested"},
+        {"ts": "2026-12-01T00:11:00+00:00", "type": "email_in", "author": "partner", "body": "loaded today"},
+    ]}
+    t = triage(case, me, now)
+    assert t.bucket == "MY_ACTION"
+    assert [w["who"] for w in t.waits] == ["SME"]
+    assert t.waits[0]["names"] == ["Yihuan Qian", "Shuang Qi"]
+    case["activities"].append({"ts": "2026-12-01T00:30:00+00:00", "type": "note_other",
+                               "author": "Yihuan Qian (CSS)", "body": "checked"})
+    assert triage(case, me, now).waits == []

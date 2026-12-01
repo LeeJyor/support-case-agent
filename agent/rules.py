@@ -9,6 +9,7 @@ LLM은 이 규칙의 결과를 받아 요약, 다음 조치, 메일 초안을 �
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -43,6 +44,7 @@ class Triage:
     my_last_at: str = ""          # 내가 마지막으로 한 조치 시각 (ISO)
     my_last_action: str = ""      # 그 조치의 종류 (예: 파트너에게 회신)
     my_last_summary: str = ""     # 그 조치 내용 앞부분
+    waits: list[dict] = field(default_factory=list)  # 분류와 별개로 아직 답을 못 받은 내 요청
 
 
 def _parse(ts: str) -> datetime:
@@ -64,6 +66,30 @@ def _my_last(acts: list[dict], me: str) -> tuple[str, str, str]:
         label = "SME·엔지니어에게 질의"
     body = " ".join(a["body"].split())
     return a["ts"], label, body[:160] + ("…" if len(body) > 160 else "")
+
+
+MENTION = re.compile(r"@([A-Z][\w.'-]*(?:[ \t]+[A-Z][\w.'-]*){0,3})(?:[ \t]*\([A-Z]{2,5}\))?")
+STAFF_REPLY = {"sme_reply", "note_other", "note_internal"}
+
+
+def pending_waits(acts: list[dict], me: str, now: datetime) -> list[dict]:
+    """아직 답을 못 받은 내 요청.
+    SME: 내가 @멘션한 내부 노트 뒤에 다른 동료 노트가 없음 / 고객: 내 회신 뒤에 파트너 회신이 없음."""
+    waits: list[dict] = []
+    q = next((i for i in range(len(acts) - 1, -1, -1)
+              if acts[i]["author"] == me and acts[i]["type"] == "note_internal" and "@" in acts[i]["body"]), -1)
+    if q >= 0 and not any(a["type"] in STAFF_REPLY and a["author"] != me for a in acts[q + 1:]):
+        names = list(dict.fromkeys(m.strip() for m in MENTION.findall(acts[q]["body"])))
+        days = (now - _parse(acts[q]["ts"])).total_seconds() / 86400
+        waits.append({"who": "SME", "names": [n for n in names if not me.startswith(n)], "since": acts[q]["ts"],
+                      "days": round(days, 1), "overdue": days >= INTERNAL_REMIND_DAYS})
+    r = next((i for i in range(len(acts) - 1, -1, -1)
+              if acts[i]["author"] == me and acts[i]["type"] == "email_out"), -1)
+    if r >= 0 and not any(a["type"] == "email_in" for a in acts[r + 1:]):
+        days = (now - _parse(acts[r]["ts"])).total_seconds() / 86400
+        waits.append({"who": "CUSTOMER", "names": [], "since": acts[r]["ts"],
+                      "days": round(days, 1), "overdue": days >= FOLLOW_UP_DAYS})
+    return waits
 
 
 def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
@@ -125,4 +151,12 @@ def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
     if bucket == "MY_ACTION" and case["status"] == "Awaiting Customer":
         flags.append("상태 불일치: 고객이 회신했는데 아직 'Awaiting Customer'")
 
-    return Triage(case["id"], bucket, reason, round(days, 1), last["author"], flags, *_my_last(acts, me))
+    # 분류와 겹치지 않는 대기만 남긴다. 내 차례인 케이스는 고객 follow-up 경고를 띄우지 않는다.
+    waits = []
+    for w in pending_waits(acts, me, now):
+        if (w["who"] == "SME" and bucket == "WAITING_INTERNAL") or (w["who"] == "CUSTOMER" and bucket == "WAITING_CUSTOMER"):
+            continue
+        if w["who"] == "CUSTOMER" and bucket == "MY_ACTION":
+            w["overdue"] = False
+        waits.append(w)
+    return Triage(case["id"], bucket, reason, round(days, 1), last["author"], flags, *_my_last(acts, me), waits=waits)

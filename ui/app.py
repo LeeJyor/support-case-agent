@@ -113,6 +113,7 @@ st.html("""<style>
 .sca-reason {color:var(--c); font-weight:600;}
 .sca-quote {color:#495057; border-left:2px solid #dee2e6; padding-left:8px; margin-top:4px;
             display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+.sca-wait {margin-top:8px; padding:4px 10px; border-left:4px solid var(--w); background:#f8f9fa; border-radius:4px; font-size:0.86rem; font-weight:600;}
 .sca-flags {margin-top:10px; display:flex; gap:6px; flex-wrap:wrap;}
 .sca-flag {font-size:0.78rem; background:#fff4e6; color:#d9480f; border:1px solid #ffd8a8; border-radius:12px; padding:1px 9px;}
 .sca-metric {border:1px solid #e9ecef; border-top:3px solid var(--c); border-radius:6px; padding:10px 14px;}
@@ -171,6 +172,14 @@ for bucket, label in BUCKETS.items():
         else:
             last = "아직 없음"
         flags = "".join(f'<span class="sca-flag">{E(f)}</span>' for f in t["flags"])
+        waits = ""
+        for w in t.get("waits", []):
+            who = f"SME {', '.join(w['names']) or '답변'}" if w["who"] == "SME" else "고객·파트너 회신"
+            act = "질의" if w["who"] == "SME" else "회신 보냄"
+            warn = (" · <b style='color:#e03131'>" + ("리마인드 필요" if w["who"] == "SME" else "follow-up 필요") + "</b>") if w["overdue"] else ""
+            wc = "#f59f00" if w["who"] == "SME" else "#1c7ed6"
+            waits += (f'<div class="sca-wait" style="--w:{wc}">⏳ 기다리는 중: {E(who)} · {_local(w["since"])} {act}'
+                      f' · {_ago(w["since"])}{warn}</div>')
         st.html(f"""<div class="sca-card" style="--c:{color}">
   <div class="sca-top"><span class="sca-id">{cid}</span>
     <span class="sca-pill" style="background:{pc}">{E(c['priority'])}</span>
@@ -181,6 +190,7 @@ for bucket, label in BUCKETS.items():
          <div style="color:#868e96;font-size:.8rem">마지막 활동 {'오늘' if t['days_since_last'] < 1 else f"{t['days_since_last']:.0f}일 전"}</div></div>
     <div><div class="sca-k">내 마지막 조치</div>{last}</div>
   </div>
+  {waits}
   {f'<div class="sca-flags">{flags}</div>' if flags else ''}
 </div>""")
         with st.expander(f"{c['id']} 활동 기록" + (" · AI 분석" if ai else "")):
