@@ -14,19 +14,18 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 # ---- 조정 가능한 기준값 (팀 운영 방식에 맞게 바꾼다) ----
-STALE_DAYS = 7               # 마지막 활동 후 이 일수가 지나면 '방치'
+STALE_DAYS = 7               # 마지막 활동 후 이 일수가 지나면 '방치' 경고 (칸이 아니라 경고)
 FOLLOW_UP_DAYS = 3           # 고객 무응답이 이 일수를 넘으면 follow-up 제안
 INTERNAL_REMIND_DAYS = 1     # SME/엔지니어 무응답이 이 일수를 넘으면 리마인드 제안
 
 BUCKETS = {
     "MY_ACTION": "오늘 내가 처리할 것",
     "WAITING_CUSTOMER": "고객·파트너 대기",
-    "WAITING_INTERNAL": "SME·엔지니어 대기",
-    "STALE": "오래 방치됨",
+    "WAITING_INTERNAL": "내부 대기 (SME·엔지니어·동료)",
 }
 # 차례 판단에서 빼는 자동 기록 (시스템 노트, 고객 자동 리마인더, SLA 알림 메일)
 NOISE_TYPES = {"system", "auto_reminder", "sla_alert"}
-# 개발·엔지니어링 단계를 뜻하는 상태 값 접두어. 이 상태에서는 'Awaiting Customer' 불일치를 따지지 않는다.
+# 개발·엔지니어링 단계를 뜻하는 상태 값 접두어. 이 상태의 케이스는 새 회신이 없으면 내부 대기로 둔다.
 # 예: 회사 시스템의 C5_DEV_SCHEDULED, C5_DEV_EVALUATION. 환경 변수 DEV_STATUS_PREFIXES(쉼표 구분)로 바꾼다.
 DEV_STATUS_PREFIXES = tuple(p for p in os.environ.get("DEV_STATUS_PREFIXES", "C5_DEV").split(",") if p)
 # 상태 값이 실제 상황과 맞는지 확인할 때 쓰는 기대 상태
@@ -45,6 +44,7 @@ class Triage:
     my_last_action: str = ""      # 그 조치의 종류 (예: 파트너에게 회신)
     my_last_summary: str = ""     # 그 조치 내용 앞부분
     waits: list[dict] = field(default_factory=list)  # 분류와 별개로 아직 답을 못 받은 내 요청
+    stale: bool = False           # 마지막 활동 후 STALE_DAYS 넘게 지남 (칸과 별개인 경고)
 
 
 def _parse(ts: str) -> datetime:
@@ -110,45 +110,69 @@ def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
     if any(a["type"] == "sla_alert" for a in after_last):
         flags.append("SLA 경고 알림 발생")
 
-    # 1) 방치: 누구 차례든 오래 움직임이 없으면 우선 드러낸다.
-    #    단, 고객 대기 중 시스템이 자동 리마인더를 보내고 있으면 방치가 아니라 '고객 대기'로 둔다.
-    if days >= STALE_DAYS and not (last["type"] == "email_out" and reminders):
-        bucket, reason = "STALE", f"마지막 활동 후 {days:.0f}일 경과"
-    # 2) 마지막 사건이 무엇인지로 '지금 누구 차례인가'를 판단한다.
-    elif last["type"] == "email_in":
-        if not any(a["type"] == "email_out" for a in acts):
+    status = str(case.get("status", ""))
+    in_dev = status.startswith(DEV_STATUS_PREFIXES) if DEV_STATUS_PREFIXES else False
+
+    def before(pred):
+        """마지막 활동 바로 전부터 거꾸로 훑어 조건에 맞는 첫 활동."""
+        return next((a for a in reversed(acts[:-1]) if pred(a)), None)
+
+    def who(a):
+        return "동료" if a["author"] == "other-staff" else a["author"]
+
+    # 칸은 3개뿐이고 모든 경로가 셋 중 하나로 끝난다. '지금 누구 차례인가'를 마지막 사람 활동으로 판단한다.
+    if last["type"] == "email_in":
+        out = before(lambda a: a["type"] == "email_out")
+        if out is None:
             bucket, reason = "MY_ACTION", "새 케이스: 첫 응답 전"
             if case.get("sla_due_at") and _parse(case["sla_due_at"]) <= now:
                 flags.append("첫 응답 SLA 초과")
+        elif out["author"] != me:
+            # 고객 회신 직전 회신을 보낸 사람이 동료면 그 동료가 처리 중
+            bucket, reason = "WAITING_INTERNAL", f"{who(out)}이(가) 처리 중인 케이스에 고객이 회신함"
         else:
             bucket, reason = "MY_ACTION", "고객·파트너가 회신함: 내 차례"
     elif last["type"] == "sme_reply":
-        bucket, reason = "MY_ACTION", f"{last['author']} 답변 도착: 고객에게 전달 필요"
+        q = before(lambda a: a["type"] == "note_internal" and "@" in a["body"])
+        if q is not None and q["author"] != me:
+            # 바로 전 @질의가 동료 것이면 그 동료가 받을 답
+            bucket, reason = "WAITING_INTERNAL", f"{who(q)}의 질의에 답변 도착"
+        else:
+            bucket, reason = "MY_ACTION", f"{last['author']} 답변 도착: 고객에게 전달 필요"
+    elif in_dev:
+        # 개발 단계는 새 회신(고객 회신·SME 답)이 아니면 개발 결과를 기다린다
+        bucket, reason = "WAITING_INTERNAL", f"개발 진행 단계({status}): 개발 결과 대기"
     elif last["type"] == "email_out":
-        who = "내가" if last["author"] == me else f"{last['author']}이(가)"
-        bucket, reason = "WAITING_CUSTOMER", f"{who} 고객에게 회신·요청함"
+        actor = "내가" if last["author"] == me else f"{who(last)}이(가)"
+        bucket, reason = "WAITING_CUSTOMER", f"{actor} 고객에게 회신·요청함"
         if reminders >= 3:
             flags.append(f"고객 무응답 {days:.0f}일, 자동 리마인더 끝남: 종료 또는 직접 연락 결정")
         elif days >= FOLLOW_UP_DAYS and not reminders:
             flags.append(f"고객 무응답 {days:.0f}일: follow-up 필요")
     elif last["type"] == "note_internal" and "@" in last["body"]:
-        who = "내가" if last["author"] == me else f"{last['author']}이(가)"
-        bucket, reason = "WAITING_INTERNAL", f"{who} SME·엔지니어에게 질의함"
+        actor = "내가" if last["author"] == me else f"{last['author']}이(가)"
+        bucket, reason = "WAITING_INTERNAL", f"{actor} SME·엔지니어에게 질의함"
         if days >= INTERNAL_REMIND_DAYS:
             flags.append(f"내부 무응답 {days:.0f}일: 리마인드 필요")
     elif last["type"] == "note_other":
         bucket, reason = "MY_ACTION", f"{last['author']}이(가) 노트를 남김: 내용 확인 필요"
+        flags.append("확인 필요")
     else:
         bucket, reason = "MY_ACTION", f"마지막 활동({last['type']})을 확인하고 다음 조치 결정"
-
-    # 3) 상태 값 불일치: 고객 대기인데 Assigned, 내 차례인데 Awaiting Customer 등
-    expected = EXPECTED_STATUS.get(bucket)
-    in_dev = str(case.get("status", "")).startswith(DEV_STATUS_PREFIXES) if DEV_STATUS_PREFIXES else False
-    if in_dev and bucket == "WAITING_CUSTOMER":
+        flags.append("확인 필요")
+    if in_dev and last["type"] in ("email_in", "sme_reply"):
         reason += " (개발 진행 단계)"
-    if expected and case["status"] not in expected and not in_dev:
-        flags.append(f"상태 불일치: 현재 '{case['status']}', 'Awaiting Customer'가 맞음")
-    if bucket == "MY_ACTION" and case["status"] == "Awaiting Customer":
+
+    # 방치는 칸이 아니라 경고. 고객 대기 중 자동 리마인더가 돌고 있으면 붙이지 않는다.
+    stale = days >= STALE_DAYS and not (last["type"] == "email_out" and reminders)
+    if stale:
+        flags.insert(0, f"{days:.0f}일째 기록 없음: 오래 방치됨")
+
+    # 상태 값 불일치: 고객 대기인데 Assigned, 내 차례인데 Awaiting Customer 등
+    expected = EXPECTED_STATUS.get(bucket)
+    if expected and status not in expected:
+        flags.append(f"상태 불일치: 현재 '{status}', 'Awaiting Customer'가 맞음")
+    if bucket == "MY_ACTION" and status == "Awaiting Customer":
         flags.append("상태 불일치: 고객이 회신했는데 아직 'Awaiting Customer'")
 
     # 분류와 겹치지 않는 대기만 남긴다. 내 차례인 케이스는 고객 follow-up 경고를 띄우지 않는다.
@@ -159,4 +183,5 @@ def triage(case: dict, me: str, now: datetime | None = None) -> Triage:
         if w["who"] == "CUSTOMER" and bucket == "MY_ACTION":
             w["overdue"] = False
         waits.append(w)
-    return Triage(case["id"], bucket, reason, round(days, 1), last["author"], flags, *_my_last(acts, me), waits=waits)
+    return Triage(case["id"], bucket, reason, round(days, 1), last["author"], flags, *_my_last(acts, me),
+                  waits=waits, stale=stale)

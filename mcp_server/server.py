@@ -31,8 +31,9 @@ def get_case_activity(case_id: str) -> dict:
 
 @server.tool()
 def triage_my_cases(owner: str) -> dict:
-    """Classify the engineer's cases into: my action today, waiting on customer, waiting on SME/engineering,
-    and stale. Returns each case with the rule-based reason and flags (follow-up due, status mismatch, SLA)."""
+    """Classify the engineer's cases into: my action today, waiting on customer, and waiting internally
+    (SME, engineering or a colleague). Returns each case with the rule-based reason and flags (stale,
+    needs check, follow-up due, status mismatch, SLA)."""
     result: dict[str, list[dict]] = {label: [] for label in BUCKETS.values()}
     for c in ticket_client.list_cases(owner=owner):
         t = asdict(triage(ticket_client.get_case(c["id"]), owner))
