@@ -1,7 +1,8 @@
 """합성(가짜) 지원 케이스 데이터를 만든다.
 
 실제 회사 데이터는 쓰지 않는다. 기술 지원 현장에서 자주 보는 패턴
-(고객 회신 대기, SME 답변 대기, 고객이 답했는데 내가 놓친 건, 방치된 건)을
+(고객 회신 대기, SME 답변 대기, 고객이 답했는데 내가 놓친 건, 방치된 건, 개발 단계,
+동료가 처리 중인 건)을
 시나리오로 만들어 SQLite에 저장한다.
 
 각 케이스에는 사람이 붙인 정답 라벨(expected_bucket)이 들어 있어서
@@ -51,7 +52,10 @@ SCENARIOS = {
     "waiting_customer": "WAITING_CUSTOMER", # 내가 고객에게 요청하고 대기 중
     "waiting_customer_long": "WAITING_CUSTOMER",  # 위와 같지만 4일째 무응답 → follow-up 필요
     "waiting_sme": "WAITING_INTERNAL",      # SME에게 질의하고 답변 대기 중
-    "stale": "STALE",                       # 마지막 활동이 오래됨
+    "stale": "WAITING_CUSTOMER",            # 마지막 활동이 오래됨 → 칸은 그대로, '오래 방치됨' 경고
+    "dev_in_progress": "WAITING_INTERNAL",  # 개발 단계, 새 회신 없음 → 개발 결과 대기
+    "colleague_handling": "WAITING_INTERNAL",  # 동료가 회신한 뒤 고객이 답함 → 그 동료 차례
+    "colleague_question_answered": "WAITING_INTERNAL",  # 동료의 @질의에 SME가 답함 → 그 동료 차례
 }
 
 
@@ -100,6 +104,24 @@ def build_activities(kind: str, now: datetime, contact: str, sme: str) -> tuple[
         acts = [
             (15.0, "email_in", contact, "Partner raised an enhancement request."),
             (12.0, "email_out", ME, "Logged the enhancement request with product management."),
+        ]
+    elif kind == "dev_in_progress":
+        acts = [
+            (5.0, "email_in", contact, "Partner confirmed the defect reproduces on their side."),
+            (3.0, "email_out", ME, "Shared that engineering scheduled a fix and we will update when it is ready."),
+        ]
+        status = "C5_DEV_SCHEDULED"
+    elif kind == "colleague_handling":
+        acts = [
+            (3.0, "email_in", contact, "Partner reported a login issue."),
+            (2.0, "email_out", OTHER_OWNERS[0], "Covering for the owner: asked for the browser console log."),
+            (0.3, "email_in", contact, "Attached the browser console log."),
+        ]
+    elif kind == "colleague_question_answered":
+        acts = [
+            (3.0, "email_in", contact, "Partner asked about a configuration limit."),
+            (2.0, "note_internal", OTHER_OWNERS[1], f"@{sme} Is this limit configurable in this version?"),
+            (0.5, "sme_reply", sme, f"@{OTHER_OWNERS[1]} @{ME} Yes, it can be raised in the server settings."),
         ]
     return acts, status
 

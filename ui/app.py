@@ -89,7 +89,7 @@ grouped = _briefing(owner, use_llm, (info.get("path"), info.get("mtime")))
 
 # ---- 본문 ----
 BUCKET_COLORS = {"MY_ACTION": "#d9480f", "WAITING_CUSTOMER": "#1c7ed6",
-                 "WAITING_INTERNAL": "#7048e8", "STALE": "#868e96"}
+                 "WAITING_INTERNAL": "#7048e8"}
 PRIORITY_COLORS = {"P1": "#c92a2a", "P2": "#e8590c", "P3": "#495057", "P4": "#868e96"}
 TYPE_LABELS = {"email_in": "파트너 회신", "email_out": "파트너에게 회신", "note_internal": "내부 메모",
                "sme_reply": "SME 답변", "note_other": "기타 노트", "system": "시스템",

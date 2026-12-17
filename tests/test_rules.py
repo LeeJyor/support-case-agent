@@ -48,10 +48,10 @@ def test_auto_reminders_keep_case_in_customer_wait():
     assert any("종료 또는 직접 연락" in f for f in t.flags)
 
 
-def test_dev_status_is_not_a_mismatch():
+def test_dev_status_waits_internally_without_mismatch():
     acts = [{"ts": "2026-11-29T00:00", "type": "email_out", "author": "Me", "body": "dev scheduled"}]
     t = triage(_case(acts, "C5_DEV_SCHEDULED"), "Me", NOW)
-    assert t.bucket == "WAITING_CUSTOMER"
+    assert t.bucket == "WAITING_INTERNAL" and "개발 진행 단계" in t.reason
     assert not any("상태 불일치" in f for f in t.flags)
 
 
@@ -89,3 +89,84 @@ def test_my_turn_while_waiting_on_sme():
     case["activities"].append({"ts": "2026-12-01T00:30:00+00:00", "type": "note_other",
                                "author": "Yihuan Qian (CSS)", "body": "checked"})
     assert triage(case, me, now).waits == []
+
+
+# ---- 1.13: 칸 3개, 방치는 경고, 내 차례가 아닌 건은 내부 대기 (예시 데이터만) ----
+def _a(ts, typ, author, body=""):
+    return {"ts": ts, "type": typ, "author": author, "body": body}
+
+
+def test_only_three_buckets():
+    from agent.rules import BUCKETS
+    assert list(BUCKETS) == ["MY_ACTION", "WAITING_CUSTOMER", "WAITING_INTERNAL"]
+
+
+def test_stale_is_a_flag_not_a_bucket():
+    t = triage(_case([_a("2026-11-20T00:00", "email_in", "p", "help")], "New"), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and t.stale and "오래 방치됨" in t.flags[0]
+    t = triage(_case([_a("2026-11-20T00:00", "email_out", "Me", "asked")], "Awaiting Customer"), "Me", NOW)
+    assert t.bucket == "WAITING_CUSTOMER" and t.stale
+    t = triage(_case([_a("2026-11-20T00:00", "note_internal", "Me", "@Sample Engineer check")]), "Me", NOW)
+    assert t.bucket == "WAITING_INTERNAL" and t.stale
+
+
+def test_reminders_keep_stale_flag_off():
+    acts = [_a("2026-11-18T00:00", "email_out", "Me", "logs please"), _a("2026-11-27T00:00", "auto_reminder", "system")]
+    t = triage(_case(acts, "Awaiting Customer"), "Me", NOW)
+    assert t.bucket == "WAITING_CUSTOMER" and not t.stale
+
+
+def test_dev_status_new_turn_is_mine_with_dev_label():
+    acts = [_a("2026-11-28T00:00", "email_out", "Me", "dev working"), _a("2026-11-30T20:00", "email_in", "p", "any news?")]
+    t = triage(_case(acts, "C5_DEV_SCHEDULED"), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and t.reason.endswith("(개발 진행 단계)")
+    acts = [_a("2026-11-28T00:00", "note_internal", "Me", "@Sample Engineer status?"),
+            _a("2026-11-30T20:00", "sme_reply", "Sample Engineer", "@Me fixed")]
+    t = triage(_case(acts, "C5_DEV_SCHEDULED"), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and t.reason.endswith("(개발 진행 단계)")
+    t = triage(_case([_a("2026-11-30T20:00", "note_other", "Peer One", "fyi")], "C5_DEV_SCHEDULED"), "Me", NOW)
+    assert t.bucket == "WAITING_INTERNAL" and "확인 필요" not in t.flags
+
+
+def test_customer_reply_after_colleague_reply_waits_internally():
+    acts = [_a("2026-11-29T00:00", "email_out", "other-staff", "checking"), _a("2026-11-30T20:00", "email_in", "p", "logs")]
+    t = triage(_case(acts), "Me", NOW)
+    assert t.bucket == "WAITING_INTERNAL" and t.reason.startswith("동료")
+    acts.insert(1, _a("2026-11-29T12:00", "email_out", "Me", "back"))
+    assert triage(_case(acts), "Me", NOW).bucket == "MY_ACTION"
+    t = triage(_case([_a("2026-11-30T20:00", "email_in", "p", "help")], "New"), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and "첫 응답" in t.reason
+
+
+def test_sme_answer_to_colleague_question_waits_internally():
+    acts = [_a("2026-11-29T00:00", "note_internal", "Peer One", "@Sample Engineer can you check?"),
+            _a("2026-11-30T20:00", "sme_reply", "Sample Engineer", "@Me @Peer One done")]
+    t = triage(_case(acts), "Me", NOW)
+    assert t.bucket == "WAITING_INTERNAL" and "Peer One의 질의" in t.reason
+    acts.insert(1, _a("2026-11-29T12:00", "note_internal", "Me", "@Sample Engineer also this?"))
+    assert triage(_case(acts), "Me", NOW).bucket == "MY_ACTION"
+
+
+def test_unclear_activity_needs_check():
+    t = triage(_case([_a("2026-11-30T20:00", "note_other", "Peer One", "customer called")]), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and "확인 필요" in t.flags
+    t = triage(_case([_a("2026-11-30T20:00", "something_new", "Someone")]), "Me", NOW)
+    assert t.bucket == "MY_ACTION" and "확인 필요" in t.flags
+    t = triage(_case([_a("2026-11-30T20:00", "email_in", "p", "help")], "New"), "Me", NOW)
+    assert "확인 필요" not in t.flags
+
+
+def test_every_combination_lands_in_exactly_one_bucket():
+    from itertools import product
+    from agent.rules import BUCKETS
+    types = ["email_in", "email_out", "sme_reply", "note_internal", "note_other", "system", "auto_reminder",
+             "sla_alert", "unknown_type"]
+    steps = list(product(types, ["Me", "other-staff", "Peer One", "p"], ["plain", "@Sample Engineer check"]))
+    n = 0
+    for s1, s2, status, last_ts in product(steps, steps, ["Assigned", "Awaiting Customer", "C5_DEV_WAIT"],
+                                           ["2026-11-30T23:00", "2026-11-20T00:00"]):
+        acts = [_a("2026-11-10T00:00", *s1), _a(last_ts, *s2)]
+        t = triage(_case(acts, status), "Me", NOW)
+        assert t.bucket in BUCKETS and t.reason, (s1, s2, status, t)
+        n += 1
+    assert n == 31104
